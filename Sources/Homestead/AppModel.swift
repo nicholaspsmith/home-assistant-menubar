@@ -20,6 +20,9 @@ enum ConnectionState: Equatable {
 /// Everything the menu and the icon draw from.
 struct Snapshot {
     var connection: ConnectionState = .unconfigured
+    /// The address the connection went through, while connected: the
+    /// home-network one or the server one.
+    var route: ServerRoute?
     var dashboards: [DashboardListing] = []
     var selected: DashboardListing?
     var groups: [DeviceGroup] = []
@@ -141,10 +144,12 @@ final class AppModel {
         skyStore.reset()
         Task { await old?.disconnect() }
 
-        guard let urlText = settings.haURL, let url = HAURL.websocketURL(from: urlText),
-              let base = HAAuth.baseURL(from: urlText)
-        else {
-            update { $0.connection = .unconfigured }
+        let routes = ServerRoute.candidates(server: settings.haURL, homeNetwork: settings.homeNetworkURL)
+        guard !routes.isEmpty else {
+            update {
+                $0.connection = .unconfigured
+                $0.route = nil
+            }
             return
         }
 
@@ -160,33 +165,51 @@ final class AppModel {
                 return
             }
             guard !Task.isCancelled else { return }
-            let credentials = HACredentials.decode(stored: stored)
-            guard credentials.needsRefresh(now: Date()), let refreshToken = credentials.refreshToken else {
-                refreshTask = nil
-                connect(url: url, token: credentials.accessToken)
-                return
-            }
+            var credentials = HACredentials.decode(stored: stored)
+            var failure = "Home Assistant did not answer"
 
-            // The access token lasts 30 minutes; every (re)connect past that
-            // trades the refresh token for a new one first.
-            do {
-                let data = try await HAAuth.send(HAAuth.refreshRequest(base: base, refreshToken: refreshToken))
-                let fresh = try HAAuth.credentials(fromTokenResponse: data, now: Date(),
-                                                   keepingRefreshToken: refreshToken)
-                let encoded = fresh.encoded()
-                await Task.detached { try? TokenStore.setToken(encoded) }.value
-                // A newer reload (Sign Out, a new sign-in) owns the connection now.
-                guard !Task.isCancelled else { return }
-                refreshTask = nil
-                connect(url: url, token: fresh.accessToken)
-            } catch is CancellationError {
-                return
-            } catch HAAuthError.rejected {
-                log.error("refresh token rejected — sign in again")
-                update { $0.connection = .authFailed }
-            } catch {
-                handleDrop(reason: error.localizedDescription)
+            // The home-network address first, then the server address: the
+            // first that answers wins. Both are the same server, so a token
+            // refreshed through one works on the other.
+            for route in routes {
+                do {
+                    // The access token lasts 30 minutes; every (re)connect past
+                    // that trades the refresh token for a new one first.
+                    if credentials.needsRefresh(now: Date()), let refreshToken = credentials.refreshToken {
+                        var request = HAAuth.refreshRequest(base: route.base, refreshToken: refreshToken)
+                        request.timeoutInterval = route.handshakeTimeout
+                        let data = try await HAAuth.send(request)
+                        let fresh = try HAAuth.credentials(fromTokenResponse: data, now: Date(),
+                                                           keepingRefreshToken: refreshToken)
+                        let encoded = fresh.encoded()
+                        await Task.detached { try? TokenStore.setToken(encoded) }.value
+                        credentials = fresh
+                    }
+                    // A newer reload (Sign Out, a new sign-in) owns the connection now.
+                    guard !Task.isCancelled else { return }
+                    let client = try await open(route, token: credentials.accessToken)
+                    guard self.client === client else { return }
+                    refreshTask = nil
+                    connected(client, via: route)
+                    return
+                } catch is CancellationError {
+                    return
+                } catch HAAuthError.rejected {
+                    log.error("refresh token rejected — sign in again")
+                    update { $0.connection = .authFailed }
+                    return
+                } catch HAClientError.authInvalid {
+                    update { $0.connection = .authFailed }
+                    return
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    let which = route.isHomeNetwork ? "home network" : "server address"
+                    log.notice("\(which, privacy: .public) unreachable: \(error.localizedDescription, privacy: .public)")
+                    failure = error.localizedDescription
+                }
             }
+            refreshTask = nil
+            handleDrop(reason: failure)
         }
     }
 
@@ -384,24 +407,38 @@ final class AppModel {
 
     // MARK: - Connection
 
-    private func connect(url: URL, token: String) {
-        update { $0.connection = .connecting }
-        let client = HAClient(transport: URLSessionTransport())
+    /// Opens a socket on one route and signs in on it. Throws when the route
+    /// does not answer in time, so the caller can try the next one.
+    private func open(_ route: ServerRoute, token: String) async throws -> HAClient {
+        let client = HAClient(transport: URLSessionTransport(), handshakeTimeout: route.handshakeTimeout)
         self.client = client
+        // Wired before the handshake: the socket can die the moment the reader
+        // starts, and a drop nobody hears never reconnects.
+        await client.setOnClose { [weak self] reason in
+            Task { @MainActor in
+                guard let self, self.client === client else { return }
+                self.handleDrop(reason: reason)
+            }
+        }
+        do {
+            try await client.connect(url: route.websocket, token: token)
+            return client
+        } catch {
+            // A failed route must not answer for the next one's drops.
+            if self.client === client { self.client = nil }
+            throw error
+        }
+    }
 
+    private func connected(_ client: HAClient, via route: ServerRoute) {
+        reconnectAttempt = 0
+        log.notice("connected via \(route.isHomeNetwork ? "home network" : "server address", privacy: .public)")
+        update {
+            $0.connection = .connected
+            $0.route = route
+        }
         Task {
             do {
-                // Wired before the handshake: the socket can die the moment
-                // the reader starts, and a drop nobody hears never reconnects.
-                await client.setOnClose { [weak self] reason in
-                    Task { @MainActor in
-                        guard let self, self.client === client else { return }
-                        self.handleDrop(reason: reason)
-                    }
-                }
-                try await client.connect(url: url, token: token)
-                reconnectAttempt = 0
-                update { $0.connection = .connected }
                 await loadHouseConfig()
                 await loadWeather()
                 try await loadDashboards()
@@ -409,14 +446,10 @@ final class AppModel {
                 await watchScriptServices()
                 await watchAutomationReloads()
             } catch {
-                // A reload replaced this client while it was connecting; the
-                // new one owns the connection state.
+                // A reload replaced this client meanwhile; the new one owns
+                // the connection state.
                 guard self.client === client else { return }
-                if case HAClientError.authInvalid = error {
-                    update { $0.connection = .authFailed }
-                } else {
-                    handleDrop(reason: error.localizedDescription)
-                }
+                handleDrop(reason: error.localizedDescription)
             }
         }
     }
@@ -775,8 +808,9 @@ final class AppModel {
     }
 
     /// Mullvad connecting or disconnecting kills or restores the Tailscale
-    /// route to HA. Waiting out the backoff after a network change wastes up to
-    /// thirty seconds when the server is already reachable again.
+    /// route to HA (a dead socket's reconnect then finds the home-network one).
+    /// Waiting out the backoff after a network change wastes up to thirty
+    /// seconds when the server is already reachable again.
     private func startPathMonitor() {
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in

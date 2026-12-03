@@ -69,6 +69,7 @@ final class PreferencesModel: ObservableObject {
     @Published private(set) var houseTile = NSImage()
     @Published private(set) var dotTile = NSImage()
     @Published private(set) var server: String?
+    @Published private(set) var homeNetwork: String?
     @Published private(set) var status = ""
     @Published private(set) var hasDashboards = false
 
@@ -116,7 +117,10 @@ final class PreferencesModel: ObservableObject {
 
         let url = settings.haURL
         if server != url { server = url }
-        let text = Self.statusText(snapshot.connection)
+        let home = settings.homeNetworkURL
+        if homeNetwork != home { homeNetwork = home }
+        // Which route only matters when there are two to choose from.
+        let text = Self.statusText(snapshot.connection, route: home == nil ? nil : snapshot.route)
         if status != text { status = text }
         let dashboards = actions.hasDashboards()
         if hasDashboards != dashboards { hasDashboards = dashboards }
@@ -125,11 +129,13 @@ final class PreferencesModel: ObservableObject {
     func openDashboards() { actions.openDashboards() }
     func openConnection() { actions.openConnection() }
 
-    static func statusText(_ connection: ConnectionState) -> String {
+    static func statusText(_ connection: ConnectionState, route: ServerRoute? = nil) -> String {
         switch connection {
         case .unconfigured: return "Not connected"
         case .connecting: return "Connecting…"
-        case .connected: return "Connected"
+        case .connected:
+            guard let route else { return "Connected" }
+            return route.isHomeNetwork ? "Connected on the home network" : "Connected via the server address"
         case .unreachable: return "Can't reach Home Assistant"
         case .authFailed: return "Signed out"
         }
@@ -185,6 +191,9 @@ struct PreferencesView: View {
 
             Section {
                 LabeledContent("Server", value: model.server ?? "Not set")
+                if let home = model.homeNetwork {
+                    LabeledContent("Home network", value: home)
+                }
                 LabeledContent("Status", value: model.status)
                 LabeledContent("Connection") {
                     Button("Connection…") { model.openConnection() }
@@ -192,7 +201,8 @@ struct PreferencesView: View {
             } header: {
                 Text("Home Assistant")
             } footer: {
-                PreferencesNote("Connection… changes the server, signs in again or signs out.")
+                PreferencesNote("Connection… changes the server, signs in again or signs out. "
+                    + "A home-network address, if set there, is tried first.")
             }
         }
     }

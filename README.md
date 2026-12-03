@@ -6,7 +6,7 @@
 
 <p align="center"><img src="docs/animation.png" alt="Gertie opening her front door a crack"></p>
 
-**Version 1.26.0** · [Changelog](https://github.com/nicholaspsmith/home-assistant-menubar/releases)
+**Version 1.27.0** · [Changelog](https://github.com/nicholaspsmith/home-assistant-menubar/releases)
 
 Home Assistant in the menu bar. The first row picks a dashboard; the rest of the
 menu is that dashboard's devices: switches, sliders for brightness, warmth, fan
@@ -84,6 +84,18 @@ app.
    dashboards the picker offers and in what order: click a row to tick it, drag
    it from anywhere on the row to move it. They are alphabetical until you drag
    one; **Sort Alphabetically** goes back.
+
+### Home network address (VPNs)
+
+If the server address is a Tailscale one, a VPN such as Mullvad cuts Homestead
+off while it is connected: it blocks apps from Tailscale's `100.x` addresses
+but lets the local network through (with Mullvad's **Local network sharing**
+on). So the Connection window has an optional **Home** field for the same
+server's LAN address, e.g. `http://192.168.1.20:8123`. Homestead tries it first,
+for four seconds, then falls back to the server address; **Preferences** says
+which one it is connected through. It needs no new sign-in: both addresses are
+the same Home Assistant, and it is saved when the window closes. Away from home
+with the VPN on, neither answers, as before.
 
 ### Sign-in and tokens
 
@@ -190,7 +202,7 @@ version at the bottom in grey.
 | Menu | **Dashboards…** | Which dashboards the picker offers, and their order |
 | Menu Bar Icon | **House** / **Dot** | The icon, as tiles drawn as they look in the bar |
 | Menu Bar Icon | **Weather** | Weather entity for the house: Automatic (prefers `weather.forecast_home`), a specific entity, or None. Absent when HA has no weather entity |
-| Home Assistant | **Server**, **Status**, **Connection…** | The server address and connection state; Connection… changes the server, signs in or out |
+| Home Assistant | **Server**, **Home network**, **Status**, **Connection…** | The server address, the home-network one if set, and which one the connection uses; Connection… changes them, signs in or out |
 
 ## Development
 

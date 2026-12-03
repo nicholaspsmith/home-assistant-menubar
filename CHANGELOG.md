@@ -8,6 +8,16 @@ without one is refused (`[no release]` in the tip commit is the only exception).
 Versions follow [Semantic Versioning](https://semver.org/). The full rule:
 [StatusItemKit — Releases](https://github.com/nicholaspsmith/StatusItemKit#releases-every-push-is-one).
 
+## [1.27.0] - 2026-12-03
+
+- Stays connected with Mullvad on at home. The Connection window takes an
+  optional home-network address for the same server (its LAN address), which
+  Homestead tries first, for four seconds, before the server address. Mullvad
+  blocks Tailscale addresses while it is connected but lets the local network
+  through, so a Tailscale server address alone dropped every time it connected.
+- Preferences shows the home-network address and whether the connection went
+  through it or through the server address.
+
 ## [1.26.0] - 2026-11-18
 
 - A blind or shade's slider now runs the way the shade does: slide it all the

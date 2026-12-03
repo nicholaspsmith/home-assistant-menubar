@@ -17,6 +17,7 @@ final class ConnectionWindowController: NSWindowController, NSWindowDelegate {
     private let onSaved: () -> Void
 
     private let urlField = NSComboBox()
+    private let homeField = NSTextField()
     private let statusLabel = NSTextField(labelWithString: "")
     private let signInButton = NSButton(title: "Sign In with Browser", target: nil, action: nil)
     private let signOutButton = NSButton(title: "Sign Out", target: nil, action: nil)
@@ -32,7 +33,7 @@ final class ConnectionWindowController: NSWindowController, NSWindowDelegate {
         self.onSaved = onSaved
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 150),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 250),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -48,6 +49,7 @@ final class ConnectionWindowController: NSWindowController, NSWindowDelegate {
 
     func show() {
         urlField.stringValue = settings.haURL ?? ""
+        homeField.stringValue = settings.homeNetworkURL ?? ""
         signOutButton.isHidden = true
         if pendingAuthorizeURL != nil {
             report("Waiting for the browser…", ok: true)
@@ -69,6 +71,18 @@ final class ConnectionWindowController: NSWindowController, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         browser?.cancel()
         browser = nil
+        // The home-network address needs no sign-in: it is the same server.
+        if saveHomeNetwork() { onSaved() }
+    }
+
+    /// Stores the home-network field; true when that changed it.
+    @discardableResult
+    private func saveHomeNetwork() -> Bool {
+        let typed = homeField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = typed.isEmpty ? nil : typed
+        guard value != settings.homeNetworkURL else { return false }
+        settings.homeNetworkURL = value
+        return true
     }
 
     private func buildContent() {
@@ -79,6 +93,14 @@ final class ConnectionWindowController: NSWindowController, NSWindowDelegate {
         urlField.completes = true
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.lineBreakMode = .byTruncatingTail
+
+        let homeLabel = NSTextField(labelWithString: "Home")
+        homeField.placeholderString = "Optional: http://192.168.1.20:8123"
+        let homeHint = NSTextField(wrappingLabelWithString:
+            "The same server's address on your home network, tried first. A VPN like Mullvad "
+            + "blocks Tailscale addresses but lets the home network through.")
+        homeHint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        homeHint.textColor = .secondaryLabelColor
 
         let hint = NSTextField(wrappingLabelWithString:
             "Opens Home Assistant's login page in your browser. An http:// address is "
@@ -92,7 +114,8 @@ final class ConnectionWindowController: NSWindowController, NSWindowDelegate {
         signOutButton.target = self
         signOutButton.action = #selector(signOut)
 
-        for view in [urlLabel, urlField, hint, statusLabel, signOutButton, signInButton] {
+        for view in [urlLabel, urlField, hint, homeLabel, homeField, homeHint,
+                     statusLabel, signOutButton, signInButton] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
@@ -108,6 +131,17 @@ final class ConnectionWindowController: NSWindowController, NSWindowDelegate {
             hint.leadingAnchor.constraint(equalTo: urlField.leadingAnchor),
             hint.trailingAnchor.constraint(equalTo: urlField.trailingAnchor),
             hint.topAnchor.constraint(equalTo: urlField.bottomAnchor, constant: 8),
+
+            homeLabel.leadingAnchor.constraint(equalTo: urlLabel.leadingAnchor),
+            homeLabel.widthAnchor.constraint(equalTo: urlLabel.widthAnchor),
+            homeLabel.centerYAnchor.constraint(equalTo: homeField.centerYAnchor),
+            homeField.leadingAnchor.constraint(equalTo: urlField.leadingAnchor),
+            homeField.trailingAnchor.constraint(equalTo: urlField.trailingAnchor),
+            homeField.topAnchor.constraint(equalTo: hint.bottomAnchor, constant: 14),
+
+            homeHint.leadingAnchor.constraint(equalTo: urlField.leadingAnchor),
+            homeHint.trailingAnchor.constraint(equalTo: urlField.trailingAnchor),
+            homeHint.topAnchor.constraint(equalTo: homeField.bottomAnchor, constant: 8),
 
             statusLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
             statusLabel.trailingAnchor.constraint(equalTo: signOutButton.leadingAnchor, constant: -10),
@@ -159,6 +193,7 @@ final class ConnectionWindowController: NSWindowController, NSWindowDelegate {
                 let encoded = credentials.encoded()
                 try await Task.detached { try TokenStore.setToken(encoded) }.value
                 settings.haURL = base.absoluteString
+                saveHomeNetwork()
                 NSApp.activate(ignoringOtherApps: true)
                 onSaved()
                 window?.close()
