@@ -10,6 +10,7 @@ import Foundation
 public final class Settings {
     public enum Key {
         public static let haURL = "HAURL"
+        public static let homeNetworkURL = "HomeNetworkURL"
         public static let selectedDashboard = "SelectedDashboard"
         public static let showSensors = "ShowSensors"
         public static let visibleDashboards = "VisibleDashboards"
@@ -31,6 +32,17 @@ public final class Settings {
             return (stored?.isEmpty ?? true) ? nil : stored
         }
         set { defaults.set(newValue, forKey: Key.haURL) }
+    }
+
+    /// An optional second address for the same server, tried first: its LAN
+    /// address, which a VPN like Mullvad lets through when it blocks the
+    /// Tailscale one. Nil when unset or blank.
+    public var homeNetworkURL: String? {
+        get {
+            let stored = defaults.string(forKey: Key.homeNetworkURL)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (stored?.isEmpty ?? true) ? nil : stored
+        }
+        set { defaults.set(newValue, forKey: Key.homeNetworkURL) }
     }
 
     /// The remembered dashboard: a `url_path`, or `""` for the built-in

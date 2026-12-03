@@ -38,6 +38,15 @@ final class SettingsTests: XCTestCase {
         XCTAssertTrue(reloaded.showSensors)
     }
 
+    func testHomeNetworkURLRoundTripsAndBlankIsNil() {
+        let settings = Settings(defaults: defaults)
+        XCTAssertNil(settings.homeNetworkURL)
+        settings.homeNetworkURL = " http://192.168.1.209:8123 "
+        XCTAssertEqual(Settings(defaults: defaults).homeNetworkURL, "http://192.168.1.209:8123")
+        settings.homeNetworkURL = "  "
+        XCTAssertNil(Settings(defaults: defaults).homeNetworkURL)
+    }
+
     func testEmptyURLReadsAsUnconfigured() {
         let settings = Settings(defaults: defaults)
         settings.haURL = "   "
