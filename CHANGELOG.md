@@ -8,6 +8,11 @@ without one is refused (`[no release]` in the tip commit is the only exception).
 Versions follow [Semantic Versioning](https://semver.org/). The full rule:
 [StatusItemKit — Releases](https://github.com/nicholaspsmith/StatusItemKit#releases-every-push-is-one).
 
+## [1.27.1] - 2026-12-09
+
+- Updated StatusItemKit to 0.40.1
+- Nothing noticeable to the user.
+
 ## [1.27.0] - 2026-12-03
 
 - Stays connected with Mullvad on at home. The Connection window takes an
