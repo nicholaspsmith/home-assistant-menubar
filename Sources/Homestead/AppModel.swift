@@ -81,11 +81,9 @@ final class AppModel {
     /// Every dashboard Home Assistant reports, before the visibility filter —
     /// the Dashboards window needs the full list to tick from.
     private(set) var allDashboards: [DashboardListing] = []
-    /// Per-entity in-flight level call, so a drag sends one call at a time.
-    private var levelInFlight: Set<String> = []
-    private var levelQueued: [String: Double] = [:]
-    private var colorQueued: [String: (red: Int, green: Int, blue: Int)] = [:]
-    private var warmthQueued: [String: Double] = [:]
+    /// Paces level, warmth and colour drags to about three calls a second per
+    /// device.
+    private let dragSender = PacedSender(interval: 0.33)
     /// Set while a dashboard's first state snapshot is outstanding. Until it
     /// lands, the rows on screen belong to the *previous* dashboard, so its
     /// entities must rebuild the menu rather than be patched into rows that do
@@ -257,59 +255,35 @@ final class AppModel {
 
     func toggle(_ device: Device, on: Bool) {
         guard let call = ServiceCall.toggle(device, on: on) else { return }
+        dropWaitingDrags(device)
         Task { await perform(call, revertEntity: device.entityId) }
     }
 
-    /// Slider drags fire continuously; at most one call per entity is in flight
-    /// and only the newest value waits behind it, so a drag cannot queue fifty
-    /// stale commands.
+    /// Slider drags fire continuously; `dragSender` paces them, so a drag can
+    /// neither queue fifty stale commands nor flood the device.
     func setLevel(_ device: Device, fraction: Double) {
-        guard ServiceCall.setLevel(device, fraction: fraction, state: store[device.entityId]) != nil else { return }
-        if levelInFlight.contains(device.entityId) {
-            levelQueued[device.entityId] = fraction
-            return
+        dragSender.submit(device.entityId) { [weak self] in
+            guard let self,
+                  let call = ServiceCall.setLevel(device, fraction: fraction, state: self.store[device.entityId])
+            else { return }
+            await self.perform(call, revertEntity: nil)
         }
-        levelInFlight.insert(device.entityId)
-        Task { await sendLevel(device, fraction: fraction) }
     }
 
-    private func sendLevel(_ device: Device, fraction: Double) async {
-        defer {
-            if let next = levelQueued.removeValue(forKey: device.entityId) {
-                Task { await sendLevel(device, fraction: next) }
-            } else {
-                levelInFlight.remove(device.entityId)
-            }
-        }
-        guard let call = ServiceCall.setLevel(device, fraction: fraction, state: store[device.entityId]) else { return }
-        await perform(call, revertEntity: nil)
-    }
-
-    /// The colour panel fires continuously while the wheel is dragged, so this
-    /// shares the level path's one-in-flight-plus-latest coalescing: the bulb
-    /// cannot keep up with every intermediate colour, and stale ones arriving
-    /// late would fight the final choice.
+    /// The colour panel fires continuously while the wheel is dragged, so it
+    /// is paced like the level: stale colours arriving late would fight the
+    /// final choice.
     func setColor(_ device: Device, red: Int, green: Int, blue: Int) {
-        guard ServiceCall.setColor(device, red: red, green: green, blue: blue) != nil else { return }
-        let key = "color:" + device.entityId
-        if levelInFlight.contains(key) {
-            colorQueued[device.entityId] = (red, green, blue)
-            return
+        guard let call = ServiceCall.setColor(device, red: red, green: green, blue: blue) else { return }
+        dragSender.submit("color:" + device.entityId) { [weak self] in
+            await self?.perform(call, revertEntity: nil)
         }
-        levelInFlight.insert(key)
-        Task { await sendColor(device, red: red, green: green, blue: blue) }
     }
 
-    private func sendColor(_ device: Device, red: Int, green: Int, blue: Int) async {
-        defer {
-            if let next = colorQueued.removeValue(forKey: device.entityId) {
-                Task { await sendColor(device, red: next.red, green: next.green, blue: next.blue) }
-            } else {
-                levelInFlight.remove("color:" + device.entityId)
-            }
-        }
-        guard let call = ServiceCall.setColor(device, red: red, green: green, blue: blue) else { return }
-        await perform(call, revertEntity: nil)
+    /// A drag's last value still waiting its turn must not land after the
+    /// switch or a cover button: a late brightness turns a lamp back on.
+    private func dropWaitingDrags(_ device: Device) {
+        for prefix in ["", "color:", "warmth:"] { dragSender.dropWaiting(prefix + device.entityId) }
     }
 
     /// Transport is a single tap, not a drag: no coalescing to do.
@@ -353,6 +327,7 @@ final class AppModel {
 
     func moveCover(_ device: Device, _ motion: ServiceCall.CoverMotion) {
         guard let call = ServiceCall.cover(device, motion) else { return }
+        dropWaitingDrags(device)
         Task { await perform(call, revertEntity: nil) }
     }
 
@@ -368,30 +343,14 @@ final class AppModel {
         Task { await perform(call, revertEntity: device.entityId) }
     }
 
-    /// Warmth, driven from a slider, so coalesced like the others.
+    /// Warmth, driven from a slider, so paced like the others.
     func setColorTemperature(_ device: Device, fraction: Double) {
-        let kelvin = ColorTemperatureRange(state: store[device.entityId]).kelvin(at: fraction)
-        guard ServiceCall.setColorTemperature(device, kelvin: kelvin) != nil else { return }
-        let key = "warmth:" + device.entityId
-        if levelInFlight.contains(key) {
-            warmthQueued[device.entityId] = fraction
-            return
+        dragSender.submit("warmth:" + device.entityId) { [weak self] in
+            guard let self else { return }
+            let kelvin = ColorTemperatureRange(state: self.store[device.entityId]).kelvin(at: fraction)
+            guard let call = ServiceCall.setColorTemperature(device, kelvin: kelvin) else { return }
+            await self.perform(call, revertEntity: nil)
         }
-        levelInFlight.insert(key)
-        Task { await sendWarmth(device, fraction: fraction) }
-    }
-
-    private func sendWarmth(_ device: Device, fraction: Double) async {
-        defer {
-            if let next = warmthQueued.removeValue(forKey: device.entityId) {
-                Task { await sendWarmth(device, fraction: next) }
-            } else {
-                levelInFlight.remove("warmth:" + device.entityId)
-            }
-        }
-        let kelvin = ColorTemperatureRange(state: store[device.entityId]).kelvin(at: fraction)
-        guard let call = ServiceCall.setColorTemperature(device, kelvin: kelvin) else { return }
-        await perform(call, revertEntity: nil)
     }
 
     private func perform(_ call: ServiceCall, revertEntity: String?) async {

@@ -6,7 +6,7 @@
 
 <p align="center"><img src="docs/animation.png" alt="Gertie opening her front door a crack"></p>
 
-**Version 1.27.1** · [Changelog](https://github.com/nicholaspsmith/home-assistant-menubar/releases)
+**Version 1.27.2** · [Changelog](https://github.com/nicholaspsmith/home-assistant-menubar/releases)
 
 Home Assistant in the menu bar. The first row picks a dashboard; the rest of the
 menu is that dashboard's devices: switches, sliders for brightness, warmth, fan
@@ -302,8 +302,11 @@ Keychain, set it to `false` and sign in again in **Preferences… ▸ Connection
   go as one service call, and the row shows the sent value until the
   thermostat confirms it. Keyboard arrows cannot be used: a tracking menu keeps
   key events to itself.
-- **Drags are coalesced.** One service call per entity is in flight at a time,
-  with only the newest value queued behind it.
+- **Drags are paced.** A dragged slider or colour wheel sends at most about
+  three service calls a second per device, always the newest value, and always
+  the final one. Home Assistant replies before a Wi-Fi bulb has acted, so
+  waiting for its reply alone let a drag flood a bulb until it stopped
+  answering.
 - **A cover's slider sends once, when it is let go.** The row shows the
   position while dragging, but a motorised shade fed a stream of
   `set_cover_position` calls can jitter on its own until it is stopped. The
