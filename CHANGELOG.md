@@ -8,6 +8,16 @@ without one is refused (`[no release]` in the tip commit is the only exception).
 Versions follow [Semantic Versioning](https://semver.org/). The full rule:
 [StatusItemKit — Releases](https://github.com/nicholaspsmith/StatusItemKit#releases-every-push-is-one).
 
+## [1.27.2] - 2026-12-28
+
+- Dragging a slider no longer overwhelms a Wi-Fi bulb. Homestead sent changes
+  as fast as Home Assistant accepted them, and a long drag could leave a lamp
+  not answering for a while. Brightness, warmth, colour, fan speed and volume
+  now go out about three times a second while you drag, and the position you
+  stop at is always sent.
+- Switching a device off, or pressing a shade's buttons, right after a drag is
+  no longer undone by the drag's last change.
+
 ## [1.27.1] - 2026-12-09
 
 - Updated StatusItemKit to 0.40.1
